@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Weavers Web Security Tester{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <!-- Scan Form Card -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-white">
+            <h4 class="mb-0"><i class="bi bi-search me-2"></i>New Security Scan</h4>
+        </div>
+        <div class="card-body">
+            <form id="scanForm" class="row g-3">
+                <div class="col-md-8">
+                    <label for="targetUrl" class="form-label visually-hidden">Target URL</label>
+                    <input type="url" class="form-control form-control-lg" id="targetUrl" name="url"
+                           placeholder="Paste your website link " required>
+                </div>
+                <div class="col-md-4 d-flex align-items-end">
+                    <button type="submit" class="btn btn-primary btn-lg w-100" id="scanBtn">
+                        <i class="bi bi-play-fill me-2"></i>Start Scan
+                    </button>
+                </div>
+            </form>
+
+            <!-- Progress Indicator -->
+            <div id="scanProgress" class="mt-3 d-none">
+                <div class="progress" style="height: 8px;">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar"
+                         style="width: 0%" id="progressBar"></div>
+                </div>
+                <small class="text-muted mt-1 d-block" id="progressText">Initializing scan...</small>
+            </div>
+
+            <!-- Error Display -->
+            <div id="scanError" class="alert alert-danger mt-3 d-none" role="alert"></div>
+        </div>
+    </div>
+
+    <!-- Quick Stats / Recent Scans -->
+    <div class="row">
+        <div class="col-lg-8">
+            <div class="card shadow-sm">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="bi bi-clock-history me-2"></i>Recent Scans</h5>
+                    <a href="{{ url_for('history') }}" class="btn btn-sm btn-outline-primary">View All</a>
+                </div>
+                <div class="card-body p-0">
+                    {% if recent_scans %}
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Target</th>
+                                    <th>Date</th>
+                                    <th>Score</th>
+                                    <th>Status</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for scan in recent_scans %}
+                                <tr>
+                                    <td>
+                                        <a href="{{ url_for('result', scan_id=scan.id) }}" class="text-decoration-none fw-medium">
+                                            {{ scan.target_url }}
+                                        </a>
+                                    </td>
+                                    <td>{{ scan.scan_date[:19].replace('T', ' ') }}</td>
+                                    <td>
+                                        <span class="badge bg-{{ 'success' if scan.security_score >= 80 else 'warning' if scan.security_score >= 60 else 'danger' }} fs-6">
+                                            {{ scan.security_score }}/100
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-{{ 'success' if scan.scan_status == 'Completed' else 'danger' }}">
+                                            {{ scan.scan_status }}
+                                        </span>
+                                    </td>
+                                    <td class="text-end">
+                                        <a href="{{ url_for('result', scan_id=scan.id) }}" class="btn btn-sm btn-outline-secondary">
+                                            <i class="bi bi-eye"></i>
+                                        </a>
+                                        <a href="{{ url_for('report_pdf', scan_id=scan.id) }}" class="btn btn-sm btn-outline-primary">
+                                            <i class="bi bi-file-earmark-pdf"></i>
+                                        </a>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center py-5 text-muted">
+                        <i class="bi bi-inbox display-4"></i>
+                        <p class="mt-2">No scans yet. Enter a URL above to start your first security assessment.</p>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-4">
+            <div class="card shadow-sm">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0"><i class="bi bi-info-circle me-2"></i>About</h5>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted">
+                        This platform performs passive, non-destructive security assessments of web applications.
+                    </p>
+                    <ul class="small text-muted mb-0">
+                        <li>HTTP Security Headers Analysis</li>
+                        <li>SSL/TLS Configuration Review</li>
+                        <li>Cookie Security Flags</li>
+                        <li>CORS Policy Check</li>
+                        <li>Information Disclosure Detection</li>
+                        <li>HTTP to HTTPS Redirection</li>
+                    </ul>
+                    <hr>
+                    <p class="small text-muted mb-0">
+                        <strong>Important:</strong> Only scan websites you own or have explicit written permission to test.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.getElementById('scanForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+
+    const url = document.getElementById('targetUrl').value.trim();
+    const btn = document.getElementById('scanBtn');
+    const progressDiv = document.getElementById('scanProgress');
+    const progressBar = document.getElementById('progressBar');
+    const progressText = document.getElementById('progressText');
+    const errorDiv = document.getElementById('scanError');
+
+    // Reset UI
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Scanning...';
+    progressDiv.classList.remove('d-none');
+    errorDiv.classList.add('d-none');
+    progressBar.style.width = '10%';
+    progressText.textContent = 'Validating URL...';
+
+    // Simulate progress updates (since we can't stream from Flask easily without websockets)
+    const progressSteps = [
+        {width: 20, text: 'Connecting to target...'},
+        {width: 40, text: 'Analyzing HTTP headers...'},
+        {width: 60, text: 'Checking SSL/TLS configuration...'},
+        {width: 80, text: 'Inspecting cookies & CORS...'},
+        {width: 95, text: 'Calculating security score...'}
+    ];
+
+    let stepIndex = 0;
+    const progressInterval = setInterval(() => {
+        if (stepIndex < progressSteps.length) {
+            progressBar.style.width = progressSteps[stepIndex].width + '%';
+            progressText.textContent = progressSteps[stepIndex].text;
+            stepIndex++;
+        }
+    }, 1000);
+
+    try {
+        const response = await fetch('{{ url_for("scan") }}', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: new URLSearchParams({url: url})
+        });
+
+        clearInterval(progressInterval);
+        progressBar.style.width = '100%';
+        progressText.textContent = 'Scan complete! Redirecting...';
+
+        const result = await response.json();
+
+        if (result.success) {
+            setTimeout(() => {
+                window.location.href = `{{ url_for('result', scan_id=0) }}`.replace('0', result.scan_id);
+            }, 500);
+        } else {
+            throw new Error(result.error || 'Scan failed');
+        }
+    } catch (err) {
+        clearInterval(progressInterval);
+        progressDiv.classList.add('d-none');
+        errorDiv.classList.remove('d-none');
+        errorDiv.textContent = err.message;
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-play-fill me-2"></i>Start Scan';
+    }
+});
+</script>
+{% endblock %}

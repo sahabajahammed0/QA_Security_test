@@ -1,0 +1,529 @@
+{% extends "base.html" %}
+
+{% block title %}Scan Result - {{ scan.target_url }} - Weavers Web Security Tester{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="mb-1"><i class="bi bi-shield-check me-2"></i>Scan Results</h2>
+            <p class="text-muted mb-0">{{ scan.target_url }}</p>
+        </div>
+        <div class="btn-group">
+            <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-left me-1"></i>New Scan
+            </a>
+            <a href="{{ url_for('report_pdf', scan_id=scan.id) }}" class="btn btn-primary">
+                <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
+            </a>
+        </div>
+    </div>
+
+    <!-- Score Card -->
+    <div class="row mb-4">
+        <div class="col-md-4">
+            <div class="card shadow-sm text-center h-100">
+                <div class="card-body py-4">
+                    <div class="display-1 fw-bold text-{{ 'success' if scan.security_score >= 80 else 'warning' if scan.security_score >= 60 else 'danger' }}">
+                        {{ scan.security_score }}
+                    </div>
+                    <div class="text-muted">/ 100</div>
+                    <span class="badge bg-{{ 'success' if scan.security_score >= 80 else 'warning' if scan.security_score >= 60 else 'danger' }} fs-5 mt-2">
+                        Grade {{ scan.summary.grade }}
+                    </span>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card shadow-sm h-100">
+                <div class="card-body">
+                    <h6 class="text-muted mb-3">Scan Details</h6>
+                    <dl class="row mb-0 small">
+                        <dt class="col-sm-4">Status</dt>
+                        <dd class="col-sm-8"><span class="badge bg-success">{{ scan.scan_status }}</span></dd>
+                        <dt class="col-sm-4">Scanned</dt>
+                        <dd class="col-sm-8">{{ scan.scan_date[:19].replace('T', ' ') }} UTC</dd>
+                        <dt class="col-sm-4">Total Findings</dt>
+                        <dd class="col-sm-8">
+                            {{ scan.summary.total_findings if scan.summary and scan.summary.total_findings is defined else scan.findings|length }}
+                        </dd>
+                        {% if scan.secret %}
+                        <dt class="col-sm-4">Secret Findings</dt>
+                        <dd class="col-sm-8">
+                            {{ scan.secret.total_unique_findings if scan.secret.total_unique_findings is defined else scan.secret.get('total_secrets_found', 0) }} unique
+                        </dd>
+                        {% endif %}
+                    </dl>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card shadow-sm h-100">
+                <div class="card-body">
+                    <h6 class="text-muted mb-3">Severity Breakdown</h6>
+                    <canvas id="severityChart" height="120"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tabs for Findings Categories -->
+    <ul class="nav nav-tabs mb-3" id="findingsTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#headers" role="tab">
+                <i class="bi bi-file-earmark-text me-1"></i>Headers ({{ headers_findings|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#ssl" role="tab">
+                <i class="bi bi-lock-fill me-1"></i>SSL/TLS ({{ ssl_findings|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#cookies" role="tab">
+                <i class="bi bi-cookie me-1"></i>Cookies ({{ cookie_findings|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#cors" role="tab">
+                <i class="bi bi-share me-1"></i>CORS ({{ cors_findings|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#basic" role="tab">
+                <i class="bi bi-exclamation-triangle me-1"></i>Basic Checks ({{ basic_findings|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#sensitive" role="tab">
+                <i class="bi bi-key me-1"></i>Sensitive Data ({{ sensitive_findings|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#all" role="tab">
+                <i class="bi bi-list-ul me-1"></i>All Findings
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="findingsContent">
+        <!-- Security Headers -->
+        <div class="tab-pane fade show active" id="headers" role="tabpanel">
+            {% if scan.headers %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0">HTTP Security Headers Analysis</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Header</th>
+                                    <th>Status</th>
+                                    <th>Value / Notes</th>
+                                    <th>Severity</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for key, hdr in scan.headers.items() %}
+                                <tr>
+                                    <td class="fw-medium">{{ hdr.display_name }}</td>
+                                    <td>
+                                        {% if hdr.exists %}
+                                            <span class="badge bg-success">Present</span>
+                                        {% else %}
+                                            <span class="badge bg-danger">Missing</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if hdr.value %}
+                                            <code class="small">{{ hdr.value }}</code>
+                                        {% else %}
+                                            <span class="text-muted">{{ hdr.notes }}</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-{{ 'danger' if hdr.severity == 'Critical' else 'warning' if hdr.severity == 'High' else 'info' if hdr.severity == 'Medium' else 'secondary' if hdr.severity == 'Low' else 'light text-dark' }}">
+                                            {{ hdr.severity }}
+                                        </span>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- SSL/TLS -->
+        <div class="tab-pane fade" id="ssl" role="tabpanel">
+            {% if scan.ssl %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0">SSL/TLS Configuration</h5>
+                </div>
+                <div class="card-body">
+                    <div class="row mb-4">
+                        <div class="col-md-6">
+                            <dl class="row small">
+                                <dt class="col-sm-4">SSL Enabled</dt>
+                                <dd class="col-sm-8">{{ 'Yes' if scan.ssl.ssl_enabled else 'No' }}</dd>
+                                <dt class="col-sm-4">Certificate Valid</dt>
+                                <dd class="col-sm-8">{{ 'Yes' if scan.ssl.valid else 'No' }}</dd>
+                                <dt class="col-sm-4">Self-Signed</dt>
+                                <dd class="col-sm-8">{{ 'Yes' if scan.ssl.self_signed else 'No' }}</dd>
+                                <dt class="col-sm-4">Hostname Match</dt>
+                                <dd class="col-sm-8">{{ 'Yes' if scan.ssl.hostname_match else 'No' }}</dd>
+                                <dt class="col-sm-4">TLS Version</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.version }}</dd>
+                                <dt class="col-sm-4">Cipher</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.cipher[0] if scan.ssl.cipher else 'N/A' }}</dd>
+                            </dl>
+                        </div>
+                        <div class="col-md-6">
+                            <dl class="row small">
+                                <dt class="col-sm-4">Issuer</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.issuer }}</dd>
+                                <dt class="col-sm-4">Subject</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.subject }}</dd>
+                                <dt class="col-sm-4">Valid From</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.not_before[:10] if scan.ssl.not_before else 'N/A' }}</dd>
+                                <dt class="col-sm-4">Valid Until</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.not_after[:10] if scan.ssl.not_after else 'N/A' }}</dd>
+                                <dt class="col-sm-4">Days Remaining</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.days_until_expiration if scan.ssl.days_until_expiration is not none else 'N/A' }}</dd>
+                                <dt class="col-sm-4">SANs</dt>
+                                <dd class="col-sm-8">{{ scan.ssl.san|join(', ') if scan.ssl.san else 'None' }}</dd>
+                            </dl>
+                        </div>
+                    </div>
+                    {% if ssl_findings %}
+                    <h6>Findings</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm">
+                            <thead class="table-light"><tr><th>Severity</th><th>Title</th><th>Summary</th><th>Remediation</th></tr></thead>
+                            <tbody>
+                                {% for f in ssl_findings %}
+                                <tr>
+                                    <td><span class="badge bg-{{ 'danger' if f.severity == 'Critical' else 'warning' if f.severity == 'High' else 'info' if f.severity == 'Medium' else 'secondary' }}">{{ f.severity }}</span></td>
+                                    <td>{{ f.title }}</td>
+                                    <td>{{ f.summary }}</td>
+                                    <td>{{ f.remediation }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Cookies -->
+        <div class="tab-pane fade" id="cookies" role="tabpanel">
+            {% if scan.cookies %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0">Cookie Security Analysis</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr><th>Cookie Name</th><th>Secure</th><th>HttpOnly</th><th>SameSite</th><th>Issues</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for c in scan.cookies %}
+                                <tr>
+                                    <td class="fw-medium">{{ c.name }}</td>
+                                    <td>{{ '✓' if c.secure else '<span class="text-danger">✗</span>'|safe }}</td>
+                                    <td>{{ '✓' if c.httponly else '<span class="text-danger">✗</span>'|safe }}</td>
+                                    <td>{{ c.samesite }}</td>
+                                    <td>
+                                        {% set issues = [] %}
+                                        {% if not c.secure %}{% set _ = issues.append('Missing Secure') %}{% endif %}
+                                        {% if not c.httponly %}{% set _ = issues.append('Missing HttpOnly') %}{% endif %}
+                                        {% if c.samesite.lower() not in ['lax', 'strict', 'none'] %}{% set _ = issues.append('Missing SameSite') %}{% endif %}
+                                        {% if issues %}<small class="text-danger">{{ issues|join(', ') }}</small>{% else %}<span class="text-success">OK</span>{% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- CORS -->
+        <div class="tab-pane fade" id="cors" role="tabpanel">
+            {% if scan.ssl and scan.ssl.get('cors') %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0">CORS Configuration</h5>
+                </div>
+                <div class="card-body">
+                    <dl class="row small mb-3">
+                        <dt class="col-sm-3">Access-Control-Allow-Origin</dt>
+                        <dd class="col-sm-9"><code>{{ scan.ssl.cors.access_control_allow_origin or 'Not Set' }}</code></dd>
+                        <dt class="col-sm-3">Access-Control-Allow-Credentials</dt>
+                        <dd class="col-sm-9">{{ scan.ssl.cors.access_control_allow_credentials or 'Not Set' }}</dd>
+                        <dt class="col-sm-3">Status</dt>
+                        <dd class="col-sm-9"><span class="badge bg-{{ 'danger' if scan.ssl.cors.status == 'Critical' else 'warning' if scan.ssl.cors.status == 'Low' else 'success' }}">{{ scan.ssl.cors.status }}</span></dd>
+                    </dl>
+                    {% if cors_findings %}
+                    <h6>Findings</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm">
+                            <thead class="table-light"><tr><th>Severity</th><th>Title</th><th>Summary</th><th>Remediation</th></tr></thead>
+                            <tbody>
+                                {% for f in cors_findings %}
+                                <tr>
+                                    <td><span class="badge bg-{{ 'danger' if f.severity == 'Critical' else 'warning' if f.severity == 'High' else 'info' if f.severity == 'Medium' else 'secondary' }}">{{ f.severity }}</span></td>
+                                    <td>{{ f.title }}</td>
+                                    <td>{{ f.summary }}</td>
+                                    <td>{{ f.remediation }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Basic Checks -->
+        <div class="tab-pane fade" id="basic" role="tabpanel">
+            {% if scan.misconfigurations %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0">Basic Security Checks</h5>
+                </div>
+                <div class="card-body">
+                    <dl class="row small mb-3">
+                        <dt class="col-sm-4">Server Header</dt>
+                        <dd class="col-sm-8"><code>{{ scan.misconfigurations.server or 'Not Disclosed' }}</code></dd>
+                        <dt class="col-sm-4">X-Powered-By</dt>
+                        <dd class="col-sm-8"><code>{{ scan.misconfigurations.x_powered_by or 'Not Disclosed' }}</code></dd>
+                        <dt class="col-sm-4">HTTP → HTTPS Redirect</dt>
+                        <dd class="col-sm-8">{{ '✓ Enabled' if scan.misconfigurations.https_redirect else '<span class="text-danger">✗ Missing</span>'|safe }}</dd>
+                    </dl>
+                    {% if basic_findings %}
+                    <h6>Findings</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm">
+                            <thead class="table-light"><tr><th>Severity</th><th>Title</th><th>Summary</th><th>Remediation</th></tr></thead>
+                            <tbody>
+                                {% for f in basic_findings %}
+                                <tr>
+                                    <td><span class="badge bg-{{ 'danger' if f.severity == 'Critical' else 'warning' if f.severity == 'High' else 'info' if f.severity == 'Medium' else 'secondary' }}">{{ f.severity }}</span></td>
+                                    <td>{{ f.title }}</td>
+                                    <td>{{ f.summary }}</td>
+                                    <td>{{ f.remediation }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Sensitive Data Exposure (NEW) -->
+        <div class="tab-pane fade" id="sensitive" role="tabpanel">
+            {% if sensitive_findings %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0"><i class="bi bi-key me-2"></i>Sensitive Data Exposure Analysis</h5>
+                </div>
+                <div class="card-body">
+                    {% if scan.sensitive_data %}
+                    <div class="row mb-3">
+                        <div class="col-md-4">
+                            <div class="card bg-light">
+                                <div class="card-body text-center">
+                                    <div class="display-6 text-danger">{{ scan.sensitive_data.total_sensitive_findings }}</div>
+                                    <small>API Keys / Secrets</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card bg-light">
+                                <div class="card-body text-center">
+                                    <div class="display-6 text-warning">{{ scan.sensitive_data.total_internal_refs }}</div>
+                                    <small>Internal / Localhost URLs</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card bg-light">
+                                <div class="card-body text-center">
+                                    <div class="display-6 text-info">{{ scan.sensitive_data.total_debug_exposure }}</div>
+                                    <small>Debug / Internal Exposure</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if scan.js_findings_count is not none and scan.js_findings_count > 0 %}
+                    <div class="alert alert-info mb-3">
+                        <i class="bi bi-file-earmark-code me-1"></i>
+                        Scanned {{ scan.js_findings_count }} JavaScript file(s) for sensitive data.
+                    </div>
+                    {% endif %}
+
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Severity</th>
+                                    <th>Category</th>
+                                    <th>Title</th>
+                                    <th>Summary</th>
+                                    <th>Evidence</th>
+                                    <th>Remediation</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for f in sensitive_findings %}
+                                <tr>
+                                    <td>
+                                        <span class="badge bg-{{ 'danger' if f.severity == 'Critical' else 'warning' if f.severity == 'High' else 'info' if f.severity == 'Medium' else 'secondary' }}">
+                                            {{ f.severity }}
+                                        </span>
+                                    </td>
+                                    <td>{{ f.category }}</td>
+                                    <td class="fw-medium">{{ f.title }}</td>
+                                    <td>{{ f.summary }}</td>
+                                    <td>
+                                        {% if f.evidence %}
+                                        <code class="small text-muted d-block" style="max-width: 200px; word-break: break-all;">{{ f.evidence }}</code>
+                                        {% endif %}
+                                        {% if f.matched_url %}
+                                        <code class="small text-warning d-block" style="max-width: 200px; word-break: break-all;">{{ f.matched_url }}</code>
+                                        {% endif %}
+                                        {% if f.matched_param %}
+                                        <code class="small text-warning d-block" style="max-width: 200px; word-break: break-all;">{{ f.matched_param }}</code>
+                                        {% endif %}
+                                        {% if f.source_file %}
+                                        <small class="text-muted d-block"><i class="bi bi-file-earmark-code me-1"></i>{{ f.source_file }}</small>
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ f.remediation }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            {% else %}
+            <div class="text-center py-5 text-muted">
+                <i class="bi bi-shield-check display-1 text-success"></i>
+                <p class="mt-3">No sensitive data exposure detected in client-side code.</p>
+            </div>
+            {% endif %}
+
+            <!-- Potential Credential Exposure -->
+            {% if scan.secret %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-header bg-white"><h5 class="mb-0"><i class="bi bi-key me-2"></i>Potential Credential Exposure</h5></div>
+                <div class="card-body">
+                    <div class="alert alert-warning small">Potential exposures only; values are redacted and require authorized manual review.</div>
+                    <div class="row mb-3">
+                        <div class="col-md-4"><div class="card bg-light"><div class="card-body text-center"><div class="display-6">{{ scan.secret.total_unique_findings if scan.secret.total_unique_findings is defined else scan.secret.get('total_secrets_found', secret_findings|length) }}</div><small>Unique Findings</small></div></div></div>
+                        <div class="col-md-4"><div class="card bg-light"><div class="card-body text-center"><div class="display-6 text-warning">{{ scan.secret.get('by_review_status', {}).get('pending', secret_findings|length) }}</div><small>Pending Review</small></div></div></div>
+                        <div class="col-md-4"><div class="card bg-light"><div class="card-body text-center"><div class="display-6 text-success">{{ scan.secret.get('by_review_status', {}).get('false_positive', 0) }}</div><small>False Positives</small></div></div></div>
+                    </div>
+                    {% if secret_findings %}
+                    <div class="table-responsive"><table class="table table-hover mb-0"><thead class="table-light"><tr><th>Severity</th><th>Secret Type</th><th>Evidence</th><th>Confidence</th><th>Review Status</th></tr></thead><tbody>
+                    {% for f in secret_findings %}<tr>
+                        <td><span class="badge bg-{{ 'danger' if f.severity == 'Critical' else 'warning' if f.severity == 'High' else 'info' if f.severity == 'Medium' else 'secondary' }}">{{ f.severity }}</span></td>
+                        <td>{{ f.pattern_name or f.secret_type }}</td><td><code class="small d-block">{{ f.evidence }}</code><small class="text-muted d-block">{{ f.severity_reason }}</small></td>
+                        <td>{{ f.confidence }}</td><td><span class="badge bg-secondary">{{ f.review_status or 'pending' }}</span></td>
+                    </tr>{% endfor %}
+                    </tbody></table></div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- All Findings -->
+        <div class="tab-pane fade" id="all" role="tabpanel">
+            {% if scan.findings %}
+            <div class="card shadow-sm mt-3">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr><th>Severity</th><th>Category</th><th>Title</th><th>Summary</th><th>Remediation</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for f in scan.findings %}
+                                <tr>
+                                    <td><span class="badge bg-{{ 'danger' if f.severity == 'Critical' else 'warning' if f.severity == 'High' else 'info' if f.severity == 'Medium' else 'secondary' }}">{{ f.severity }}</span></td>
+                                    <td>{{ f.category }}</td>
+                                    <td class="fw-medium">{{ f.title }}</td>
+                                    <td>{{ f.summary }}</td>
+                                    <td>{{ f.remediation }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            {% else %}
+            <div class="text-center py-5 text-muted">
+                <i class="bi bi-check-circle display-1 text-success"></i>
+                <p class="mt-3">No security findings detected!</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Severity Chart
+    const ctx = document.getElementById('severityChart');
+    if (ctx) {
+        const counts = {{ scan.summary.counts | tojson }};
+        new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: ['Critical', 'High', 'Medium', 'Low', 'Info'],
+                datasets: [{
+                    data: [
+                        counts.Critical || 0,
+                        counts.High || 0,
+                        counts.Medium || 0,
+                        counts.Low || 0,
+                        counts.Informational || 0
+                    ],
+                    backgroundColor: ['#dc3545', '#fd7e14', '#ffc107', '#0dcaf0', '#6c757d'],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: { legend: { position: 'bottom', labels: { font: { size: 11 } } } }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}
